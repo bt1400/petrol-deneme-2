@@ -114,7 +114,17 @@ class JobProfit {
   double get marj => gelir > 0 ? net / gelir * 100 : 0;
 }
 
-bool mzOde(R r) => r['mz'] == '1' || norm(r['kalem'] ?? '').contains('mazot');
+bool mzOde(R r) {
+  if (r['mz'] == '1') return true;
+  final k = norm(r['kalem'] ?? '');
+  return k.contains('mazot') ||
+         k.contains('petrol') ||
+         k.contains('opet') ||
+         k.contains('akaryak') ||
+         k.contains('dizel') ||
+         k.contains('motorin') ||
+         k.contains('yakit');
+}
 
 List<R> defaultTurler() => <R>[
       {'id': 'c', 'ad': 'Çalıştı', 'kisa': 'Ç', 'renk': '2', 'deger': '1', 'ucretli': '1'},
