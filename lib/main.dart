@@ -115,6 +115,9 @@ class JobProfit {
 }
 
 bool mzOde(R r) => r['mz'] == '1' || norm(r['kalem'] ?? '').contains('mazot');
+// Yakıt (petrol/mazot) ödemesi: ortalama litre fiyatının esası
+bool petrolOde(R r) => norm(r['kalem'] ?? '').contains('petrol');
+bool yakitOde(R r) => mzOde(r) || petrolOde(r);
 
 List<R> defaultTurler() => <R>[
       {'id': 'c', 'ad': 'Çalıştı', 'kisa': 'Ç', 'renk': '2', 'deger': '1', 'ucretli': '1'},
@@ -233,7 +236,7 @@ class Store extends ChangeNotifier {
       final t = r['tarih'] ?? '';
       if (r['tur'] == 'giren' || t.length < 7) continue;
       final k = '${norm(r['makina'] ?? '')}|${t.substring(0, 7)}';
-      fuel[k] = (fuel[k] ?? 0) + ((r['tur'] == 'alim' && toD(r['tutar']) > 0) ? toD(r['tutar']) : toD(r['litre']) * avgPrice);
+      fuel[k] = (fuel[k] ?? 0) + fuelCost(r);
     }
     for (final r in bakim) {
       final t = r['tarih'] ?? '';
@@ -244,7 +247,7 @@ class Store extends ChangeNotifier {
     if (ayar['genel_gider'] != '0') {
       for (final r in giderler) {
         final t = r['tarih'] ?? '';
-        if (mzOde(r) || t.length < 7) continue;
+        if (yakitOde(r) || t.length < 7) continue;
         gen[t.substring(0, 7)] = (gen[t.substring(0, 7)] ?? 0) + toD(r['tutar']);
       }
     }
@@ -341,6 +344,7 @@ class Store extends ChangeNotifier {
     _cs = null;
     _top = null;
     _pf = null;
+    _avgYc = null;
     notifyListeners();
     planlaBildirim();
     _f.writeAsString(export());
@@ -396,7 +400,8 @@ class Store extends ChangeNotifier {
     return l.where((r) => (m == 0 || mon(r) == m) && (y == 0 || yr(r) == y)).toList();
   }
 
-  double get avgPrice {
+  // Eski yöntem: sadece tutarı girilmiş alım/girişlerin ortalaması (yakıt ödemesi yoksa yedek olarak)
+  double get _avgOld {
     double t = 0, l = 0;
     for (final r in mazot) {
       if (r['tur'] != 'cikan' && toD(r['tutar']) > 0 && toD(r['litre']) > 0) {
@@ -405,6 +410,50 @@ class Store extends ChangeNotifier {
       }
     }
     return l == 0 ? 0 : t / l;
+  }
+
+  // Yıl bazında ortalama litre fiyatı = o yılın yakıt ödemeleri (giderde "petrol"/"mazot") / o yıl alınan litre
+  Map<int, double>? _avgYc;
+  double _avgAllC = 0;
+  void _avgCalc() {
+    final paid = <int, double>{}, lit = <int, double>{};
+    var pa = 0.0, la = 0.0;
+    for (final r in giderler) {
+      if (!yakitOde(r)) continue;
+      final t = toD(r['tutar']);
+      paid[yr(r)] = (paid[yr(r)] ?? 0) + t;
+      pa += t;
+    }
+    for (final r in mazot) {
+      if (r['tur'] == 'giren') continue;
+      final l = toD(r['litre']);
+      lit[yr(r)] = (lit[yr(r)] ?? 0) + l;
+      la += l;
+    }
+    _avgYc = {
+      for (final y in paid.keys)
+        if (paid[y]! > 0 && (lit[y] ?? 0) > 0) y: paid[y]! / lit[y]!
+    };
+    _avgAllC = (pa > 0 && la > 0) ? pa / la : 0;
+  }
+
+  double avgPriceYear(int y) {
+    if (_avgYc == null) _avgCalc();
+    return _avgYc![y] ?? (_avgAllC > 0 ? _avgAllC : _avgOld);
+  }
+
+  // Tüm zamanların ortalaması (yıl seçilmemişse)
+  double get avgPrice {
+    if (_avgYc == null) _avgCalc();
+    return _avgAllC > 0 ? _avgAllC : _avgOld;
+  }
+
+  // Bir mazot kaydının maliyeti: litre x o yılın ortalama fiyatı
+  double fuelCost(R r) {
+    if (_avgYc == null) _avgCalc();
+    final p = _avgYc![yr(r)] ?? (_avgAllC > 0 ? _avgAllC : 0);
+    if (p > 0) return toD(r['litre']) * p;
+    return (r['tur'] == 'alim' && toD(r['tutar']) > 0) ? toD(r['tutar']) : toD(r['litre']) * _avgOld;
   }
 
   double get depo => sum(mazot.where((r) => r['tur'] == 'giren'), (r) => toD(r['litre'])) - sum(mazot.where((r) => r['tur'] == 'cikan'), (r) => toD(r['litre']));
@@ -568,7 +617,7 @@ class Store extends ChangeNotifier {
       }
       final mine = ms.where((r) => r['tur'] != 'giren' && norm(r['makina'] ?? '') == k);
       s.litre = sum(mine, (r) => toD(r['litre']));
-      s.mazotTl = sum(mine, (r) => (r['tur'] == 'alim' && toD(r['tutar']) > 0) ? toD(r['tutar']) : toD(r['litre']) * avgPrice);
+      s.mazotTl = sum(mine, fuelCost);
       out.add(s);
     }
     return out;
@@ -2206,7 +2255,7 @@ class MazotTab extends StatelessWidget {
       } else {
         final dep = sum(g.l.where((r) => r['tur'] == 'cikan'), (r) => toD(r['litre']));
         final dis = sum(g.l.where((r) => r['tur'] == 'alim'), (r) => toD(r['litre']));
-        tut = sum(g.l, (r) => (r['tur'] == 'alim' && toD(r['tutar']) > 0) ? toD(r['tutar']) : toD(r['litre']) * S.avgPrice);
+        tut = sum(g.l, S.fuelCost);
         final mx = S.makinaStat(0).fold<double>(0.0, (a, s) => s.litre > a ? s.litre : a);
         fill = mx == 0 ? 0.0 : lit / mx;
         col = mColor(g.key);
@@ -2896,7 +2945,9 @@ class OzetTab extends StatelessWidget {
         final borcT = sum(js, borc), alinan = sum(js, (r) => toD(r['alinan']));
         final kalanAll = sum(S.isler, borc) - sum(S.isler, (r) => toD(r['alinan']));
         final gider = sum(S.byMonth(S.giderler, m), (r) => toD(r['tutar']));
-        final alim = S.alimTl(m), ode = S.mazotOde(m), borcMz = S.mazotBorcu;
+        final yakitOdT = sum(S.byMonth(S.giderler, m).where(yakitOde), (r) => toD(r['tutar']));
+        final yakitL = sum(S.byMonth(S.mazot, m).where((r) => r['tur'] != 'giren'), (r) => toD(r['litre']));
+        final ortFiyat = ayF.yil == 0 ? S.avgPrice : S.avgPriceYear(ayF.yil);
         final kdvT = sum(js, kdvTutar);
         final net = borcT - kdvT - gider, kasa = alinan - gider;
         final ms = S.makinaStat(m).where((s) => s.active).toList();
@@ -2931,7 +2982,6 @@ class OzetTab extends StatelessWidget {
                 StatCard('Müşterilerde kalan (tüm zamanlar)', tl(kalanAll), color: red, icon: Icons.hourglass_bottom),
                 StatCard('Depoda mazot', '${f2(S.depo)} L', icon: Icons.local_gas_station),
                 StatCard('Giderler', tl(gider), color: red, icon: Icons.receipt_long),
-                StatCard('Mazot borcu (bilgi, gider değil)', tl(borcMz), color: orange, icon: Icons.shopping_cart_outlined),
                 StatCard('Net kâr (iş – gider)', tl(net), color: signC(net), icon: Icons.trending_up),
                 StatCard('Kasa (alınan – gider)', tl(kasa), color: signC(kasa), icon: Icons.account_balance_wallet_outlined),
               ],
@@ -2939,11 +2989,11 @@ class OzetTab extends StatelessWidget {
             const SizedBox(height: 10),
             Box(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Row(children: [Icon(Icons.local_gas_station, size: 18, color: orange), SizedBox(width: 6), Text('Mazot (sadece bilgi)', style: TextStyle(fontWeight: FontWeight.w700))]),
+                const Row(children: [Icon(Icons.local_gas_station, size: 18, color: orange), SizedBox(width: 6), Text('Mazot', style: TextStyle(fontWeight: FontWeight.w700))]),
                 const SizedBox(height: 8),
-                Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [two(tl(alim), 'Alım tutarı'), two(tl(ode), 'Gidere işlenen'), two(tl(borcMz), 'Kalan borç (genel)', ac: orange)]),
+                Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [two(tl(yakitOdT), 'Petrol/mazot ödemesi'), two('${f2(yakitL)} L', 'Alınan mazot'), two(tl(ortFiyat), 'Ort. litre fiyatı', ac: orange)]),
                 const SizedBox(height: 6),
-                const Text('Alım tutarı gider sayılmaz. Parayı verince Gider\'e "mazot" kalemiyle (veya "mazot ödemesi: Evet" seçerek) işleyin, borçtan düşer.', style: TextStyle(fontSize: 11.5, color: grey)),
+                const Text('Ortalama litre fiyatı = o yılın petrol/mazot ödemeleri ÷ alınan litre. Giderde kalem adında "petrol" veya "mazot" geçen ödemeler esas alınır; makinaların mazot maliyeti bu fiyatla hesaplanır.', style: TextStyle(fontSize: 11.5, color: grey)),
               ]),
             ),
             if (kdvT > 0)
@@ -6315,7 +6365,6 @@ Rep repAylik(int m) {
         (prev == null || prev[e.key] == 0) ? '-' : '%${((e.value - prev[e.key]!) / prev[e.key]!.abs() * 100).toStringAsFixed(0)}',
       ],
     ['Müşterilerde kalan (genel)', S.cust.values.fold<double>(0.0, (a, s) => a + s.kalan), '', ''],
-    ['Mazot borcu (bilgi)', S.mazotBorcu, '', ''],
     ['${S.alacakGun} günü geçen alacak', S.gecAlacak.fold<double>(0.0, (a, s) => a + s.kalan), '', ''],
   ];
   return Rep('Aylık Yönetim Özeti', ['Gösterge', aylar[m], m > 1 ? aylar[m - 1] : 'Önceki', 'Değişim'], rows,
