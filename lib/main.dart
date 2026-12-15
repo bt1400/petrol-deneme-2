@@ -407,15 +407,22 @@ class Store extends ChangeNotifier {
   }
 
   double get avgPrice {
-    double t = 0, l = 0;
-    for (final r in mazot) {
-      if (r['tur'] != 'cikan' && toD(r['tutar']) > 0 && toD(r['litre']) > 0) {
-        t += toD(r['tutar']);
-        l += toD(r['litre']);
-      }
-    }
-    return l == 0 ? 0 : t / l;
+  // Öncelik 1: Giderlerdeki mazot/petrol ödemeleri (gerçek ödenen tutar)
+  final giderTl = sum(giderler.where(mzOde), (r) => toD(r['tutar']));
+  final totalL = sum(mazot.where((r) => r['tur'] != 'cikan'), (r) => toD(r['litre']));
+  if (giderTl > 0 && totalL > 0) {
+    return giderTl / totalL;
   }
+  // Öncelik 2 (yedek): Mazot listesindeki tutarlardan ortalama
+  double t = 0, l = 0;
+  for (final r in mazot) {
+    if (r['tur'] != 'cikan' && toD(r['tutar']) > 0 && toD(r['litre']) > 0) {
+      t += toD(r['tutar']);
+      l += toD(r['litre']);
+    }
+  }
+  return l == 0 ? 0 : t / l;
+}
 
   double get depo => sum(mazot.where((r) => r['tur'] == 'giren'), (r) => toD(r['litre'])) - sum(mazot.where((r) => r['tur'] == 'cikan'), (r) => toD(r['litre']));
   double alimTl(int m) => sum(byMonth(mazot, m).where((r) => r['tur'] != 'cikan'), (r) => toD(r['tutar']));
