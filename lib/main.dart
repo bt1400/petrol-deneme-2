@@ -1,4 +1,4 @@
-﻿import 'dart:convert';
+import 'dart:convert';
 import 'dart:async' show Timer;
 import 'dart:io' show Directory, File, Platform, ZLibCodec;
 import 'dart:math' show Random;
@@ -12,7 +12,6 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:image_picker/image_picker.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:http/http.dart' as http;
 import 'native.dart';
 
 typedef R = Map<String, String>;
@@ -1003,27 +1002,6 @@ class _FormState extends State<_FormSheet> {
   }
 
   Future<void> _save() async {
-      // OPET OTOMATIK DIZEL FIYATI
-    if (widget.fl.any((f) => f.k == 'tur') && widget.fl.any((f) => f.k == 'tutar')) {
-      if (ctl['tur']?.text == 'giren' && (ctl['tutar']?.text ?? '').isEmpty) {
-        final iso = dparse(ctl['tarih']?.text ?? todayIso());
-        final litre = toD(ctl['litre']?.text ?? '');
-        if (litre > 0) {
-          final fiyat = await opetDizelFiyat(iso);
-          if (!mounted) return;
-          if (fiyat != null) {
-            ctl['tutar']!.text = (litre * fiyat).toStringAsFixed(2);
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('Opet Antalya dizel: ${fiyat.toStringAsFixed(2)} ₺/L · Tutar otomatik dolduruldu')),
-            );
-          } else {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Opet fiyatı alınamadı, tutarı elle girin.')),
-            );
-          }
-        }
-      }
-    }
     final o = <String, String>{};
     for (final f in widget.fl) {
       var v = ctl[f.k]!.text.trim();
@@ -1993,19 +1971,7 @@ class IslerTab extends StatelessWidget {
   final cfg = GCfg(
     title: 'İşler',
     selLabel: 'Müşteri seç',
-    actions: (c) => [
-      IconButton(
-        icon: const Icon(Icons.checklist),
-        tooltip: 'Seçili makina raporu',
-        onPressed: () => makinaRaporuSec(c),
-      ),
-      IconButton(
-        icon: const Icon(Icons.backup_outlined),
-        tooltip: 'Excel tam yedek',
-        onPressed: () => yedekExcelAl(c),
-      ),
-    ],
-    items: () => S.byMonth(S.isler, ayF.value).toList(), 
+    items: () => S.byMonth(S.isler, ayF.value).toList(),
     keyOf: (r) => r['musteri'] ?? '',
     allKeys: () => [...S.musteriler]..sort((a, b) => norm(a).compareTo(norm(b))),
     sorts: [
@@ -2303,7 +2269,6 @@ class _MusteriState extends State<MusteriTab> {
     final on = cat == key;
     return GestureDetector(
       onTap: () => setState(() => cat = key),
-      onLongPress: key == null ? null : () => kategoriRaporuAl(context, label),
       child: Container(
         width: 205,
         margin: const EdgeInsets.only(right: 8),
@@ -6087,190 +6052,5 @@ Future<void> pdfCikti(BuildContext c, Rep rep, String slug) async {
     if (pth != null && c.mounted) msg(c, 'İndirilenler klasörüne kaydedildi: $pth');
   } catch (e) {
     if (c.mounted) msg(c, 'Hata: $e');
-  }
-}
-
-// ============================ YENİ ÖZELLİKLER ============================
-
-// 1) EXCEL TAM YEDEK
-Rep exportAllExcel() {
-  final islerRows = S.isler.map((r) => <Object>[
-    dshow(r['tarih']), r['musteri'] ?? '', r['makina'] ?? '', r['operator'] ?? '',
-    r['miktar'] ?? '', toD(r['ucret']), borcNet(r), kdvTutar(r), borc(r),
-    toD(r['alinan']), r['santiye'] ?? '', r['aciklama'] ?? '',
-  ]).toList();
-  final giderRows = S.giderler.map((r) => <Object>[
-    dshow(r['tarih']), r['kalem'] ?? '', toD(r['tutar']), r['aciklama'] ?? '',
-  ]).toList();
-  final mazotRows = S.mazot.map((r) => <Object>[
-    dshow(r['tarih']), r['tur'] ?? '', r['makina'] ?? '',
-    toD(r['litre']), toD(r['tutar']), r['aciklama'] ?? '',
-  ]).toList();
-  final musteriRows = S.cust.values.where((s) => s.durum != 'yok').map((s) => <Object>[
-    s.name, S.mCat(s.name), s.n, s.borc, s.alinan, s.kalan, durumAd[s.durum]!,
-  ]).toList();
-  final bakimRows = S.bakim.map((r) => <Object>[
-    dshow(r['tarih']), r['makina'] ?? '', r['tur'] ?? '',
-    toD(r['aralik']), toD(r['gun']), toD(r['tutar']), r['aciklama'] ?? '',
-  ]).toList();
-  final personelRows = S.personel.map((r) => <Object>[
-    r['ad'] ?? '', r['gorev'] ?? '', r['tel'] ?? '',
-  ]).toList();
-  final cekRows = S.cek.map((r) => <Object>[
-    dshow(r['tarih']), r['musteri'] ?? '', toD(r['tutar']),
-    dshow(r['vade']), r['durum'] ?? '', r['aciklama'] ?? '',
-  ]).toList();
-  return Rep(
-    'Yedek - Isler',
-    ['Tarih','Musteri','Makina','Operator','Miktar','Birim','Net','KDV','Toplam','Alinan','Santiye','Aciklama'],
-    islerRows,
-    sub: 'Tum verilerin yedegi · ${dshow(todayIso())} · ${S.isler.length} is kaydi',
-    money: {5,6,7,8,9},
-    extra: [
-      Rep('Yedek - Giderler', ['Tarih','Kalem','Tutar','Aciklama'], giderRows, sub: '${S.giderler.length} kayit', money: {2}),
-      Rep('Yedek - Mazot', ['Tarih','Tur','Makina','Litre','Tutar','Aciklama'], mazotRows, sub: '${S.mazot.length} kayit', money: {4}),
-      Rep('Yedek - Musteriler', ['Musteri','Kategori','Is','Borc','Alinan','Kalan','Durum'], musteriRows, sub: '${musteriRows.length} musteri', money: {3,4,5}),
-      Rep('Yedek - Bakim', ['Tarih','Makina','Tur','Aralik','Gun','Tutar','Aciklama'], bakimRows, sub: '${S.bakim.length} kayit', money: {5}),
-      Rep('Yedek - Personel', ['Ad','Gorev','Telefon'], personelRows, sub: '${S.personel.length} kisi'),
-      Rep('Yedek - Cek Senet', ['Tarih','Musteri','Tutar','Vade','Durum','Aciklama'], cekRows, sub: '${S.cek.length} kayit', money: {2}),
-    ],
-  );
-}
-
-Future<void> yedekExcelAl(BuildContext c) async {
-  try {
-    final bytes = toXlsx(exportAllExcel());
-    final path = await shareBytes(bytes, 'is_takip_yedek_${todayIso()}.xlsx');
-    if (c.mounted && path != null) msg(c, 'Yedek kaydedildi: $path');
-  } catch (e) {
-    if (c.mounted) msg(c, 'Yedek alinamadi: $e');
-  }
-}
-
-// 2) SECILI MAKINALAR
-Rep repSeciliMakinalar(List<String> secilenler, {int ay = 0}) {
-  final set = secilenler.map(norm).toSet();
-  final l = S.byMonth(S.isler, ay)
-      .where((r) => set.contains(norm(r['makina'] ?? '')))
-      .toList()
-    ..sort(cmpDate);
-  final rows = l.map((r) => <Object>[
-    dshow(r['tarih']), r['musteri'] ?? '', r['makina'] ?? '',
-    r['operator'] ?? '', r['miktar'] ?? '', toD(r['ucret']), borc(r), toD(r['alinan']),
-  ]).toList();
-  return Rep(
-    'Secili Makinalar',
-    ['Tarih','Musteri','Makina','Operator','Miktar','Birim','Borc','Alinan'],
-    rows,
-    sub: '${secilenler.length} makina · ${l.length} kayit · Donem: ${aylar[ay]}',
-    foot: ['TOPLAM','','','','','', sum(l, borc), sum(l, (r) => toD(r['alinan']))],
-    money: {5,6,7},
-  );
-}
-
-Future<List<String>?> pickMulti(BuildContext c, String title, List<String> opts, [List<String> init = const []]) {
-  final sec = <String>{...init};
-  return showDialog<List<String>>(
-    context: c,
-    builder: (x) => StatefulBuilder(
-      builder: (ctx, set) => AlertDialog(
-        title: Text(title),
-        content: SizedBox(
-          width: double.maxFinite, height: 420,
-          child: ListView(children: [
-            for (final o in opts)
-              CheckboxListTile(
-                title: Text(o),
-                value: sec.contains(o),
-                onChanged: (v) => set(() => v == true ? sec.add(o) : sec.remove(o)),
-              ),
-          ]),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Vazgeç')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, sec.toList()), child: const Text('Raporla')),
-        ],
-      ),
-    ),
-  );
-}
-
-Future<void> makinaRaporuSec(BuildContext c) async {
-  final sec = await pickMulti(c, 'Makina seç', S.makinalar);
-  if (sec == null || sec.isEmpty) return;
-  await exportSheet(c, 'Secili Makina Raporu',
-      (s, sel) => repSeciliMakinalar(sec, ay: ayF.value),
-      scopes: const ['Tekli']);
-}
-
-// 3) KATEGORI DETAY
-Rep repKategoriDetay(String kategori) {
-  final musteriAdlari = S.musteriler
-      .where((m) => S.mCat(m) == (kategori == 'Kategorisiz' ? '' : kategori))
-      .toList();
-  final set = musteriAdlari.map(norm).toSet();
-  final l = S.isler
-      .where((r) => set.contains(norm(r['musteri'] ?? '')))
-      .toList()
-    ..sort((a, b) {
-      final c0 = norm(a['musteri'] ?? '').compareTo(norm(b['musteri'] ?? ''));
-      return c0 != 0 ? c0 : cmpDate(a, b);
-    });
-  final rows = l.map((r) => <Object>[
-    dshow(r['tarih']), r['musteri'] ?? '', r['makina'] ?? '',
-    r['miktar'] ?? '', toD(r['ucret']), borc(r), toD(r['alinan']),
-  ]).toList();
-  final toplam = musteriAdlari.fold<double>(0.0, (a, m) => a + (S.cust[norm(m)]?.kalan ?? 0));
-  return Rep(
-    'Kategori: $kategori',
-    ['Tarih','Musteri','Makina','Miktar','Birim','Borc','Alinan'],
-    rows,
-    sub: '${musteriAdlari.length} musteri · ${l.length} is kaydi · Toplam kalan: ${tl(toplam)}',
-    foot: ['TOPLAM','','','','', sum(l, borc), sum(l, (r) => toD(r['alinan']))],
-    money: {4,5,6},
-  );
-}
-
-Future<void> kategoriRaporuAl(BuildContext c, String kategori) async {
-  await exportSheet(c, 'Kategori Raporu - $kategori',
-      (s, sel) => repKategoriDetay(kategori), scopes: const ['Tekli']);
-}
-
-// 4) OPET ANTALYA DIZEL FIYATI
-const int opetAntalyaDistrict = 798; // Antalya / Döşemealtı
-final Map<String, double?> _opetCache = {};
-
-Future<double?> opetDizelFiyat(String isoTarih) async {
-  if (isoTarih.length < 10) return null;
-  final key = isoTarih.substring(0, 10);
-  if (_opetCache.containsKey(key)) return _opetCache[key];
-  try {
-    final url = Uri.parse(
-      'https://api.opet.com.tr/api/fuelprices/prices/archive'
-      '?DistrictCode=$opetAntalyaDistrict'
-      '&StartDate=$key&EndDate=$key&IncludeAllProducts=true',
-    );
-    final resp = await http.get(url).timeout(const Duration(seconds: 8));
-    if (resp.statusCode != 200) return _opetCache[key] = null;
-    final data = jsonDecode(resp.body);
-    double? bulunan;
-    void tara(dynamic j) {
-      if (j is List) {
-        for (final x in j) tara(x);
-      } else if (j is Map) {
-        final ad = ((j['productName'] ?? j['name'] ?? '') as String).toLowerCase();
-        final v = j['amount'] ?? j['price'] ?? j['value'];
-        if ((ad.contains('motorin') || ad.contains('dizel')) && v is num) {
-          bulunan ??= v.toDouble();
-        }
-        for (final v2 in j.values) {
-          if (v2 is List || v2 is Map) tara(v2);
-        }
-      }
-    }
-    tara(data);
-    return _opetCache[key] = bulunan;
-  } catch (_) {
-    return _opetCache[key] = null;
   }
 }
