@@ -114,17 +114,7 @@ class JobProfit {
   double get marj => gelir > 0 ? net / gelir * 100 : 0;
 }
 
-bool mzOde(R r) {
-  if (r['mz'] == '1') return true;
-  final k = norm(r['kalem'] ?? '');
-  return k.contains('mazot') ||
-         k.contains('petrol') ||
-         k.contains('opet') ||
-         k.contains('akaryak') ||
-         k.contains('dizel') ||
-         k.contains('motorin') ||
-         k.contains('yakit');
-}
+bool mzOde(R r) => r['mz'] == '1' || norm(r['kalem'] ?? '').contains('mazot');
 
 List<R> defaultTurler() => <R>[
       {'id': 'c', 'ad': 'Çalıştı', 'kisa': 'Ç', 'renk': '2', 'deger': '1', 'ucretli': '1'},
@@ -407,22 +397,15 @@ class Store extends ChangeNotifier {
   }
 
   double get avgPrice {
-  // Öncelik 1: Giderlerdeki mazot/petrol ödemeleri (gerçek ödenen tutar)
-  final giderTl = sum(giderler.where(mzOde), (r) => toD(r['tutar']));
-  final totalL = sum(mazot.where((r) => r['tur'] != 'cikan'), (r) => toD(r['litre']));
-  if (giderTl > 0 && totalL > 0) {
-    return giderTl / totalL;
-  }
-  // Öncelik 2 (yedek): Mazot listesindeki tutarlardan ortalama
-  double t = 0, l = 0;
-  for (final r in mazot) {
-    if (r['tur'] != 'cikan' && toD(r['tutar']) > 0 && toD(r['litre']) > 0) {
-      t += toD(r['tutar']);
-      l += toD(r['litre']);
+    double t = 0, l = 0;
+    for (final r in mazot) {
+      if (r['tur'] != 'cikan' && toD(r['tutar']) > 0 && toD(r['litre']) > 0) {
+        t += toD(r['tutar']);
+        l += toD(r['litre']);
+      }
     }
+    return l == 0 ? 0 : t / l;
   }
-  return l == 0 ? 0 : t / l;
-}
 
   double get depo => sum(mazot.where((r) => r['tur'] == 'giren'), (r) => toD(r['litre'])) - sum(mazot.where((r) => r['tur'] == 'cikan'), (r) => toD(r['litre']));
   double alimTl(int m) => sum(byMonth(mazot, m).where((r) => r['tur'] != 'cikan'), (r) => toD(r['tutar']));
@@ -939,6 +922,47 @@ class AyDrop extends StatelessWidget {
               )),
             ),
           ]));
+}
+
+Future<List<String>?> pickMulti(BuildContext c, String title, List<String> opts, List<String> cur) {
+  final sel = <String>{...cur};
+  return showDialog<List<String>>(
+      context: c,
+      builder: (_) => StatefulBuilder(
+          builder: (ctx, set) => AlertDialog(
+                title: Text(title),
+                content: SizedBox(
+                  width: double.maxFinite,
+                  child: ListView(shrinkWrap: true, children: [
+                    for (final o in opts)
+                      CheckboxListTile(
+                        dense: true,
+                        value: sel.contains(o),
+                        title: Text(o),
+                        onChanged: (v) => set(() {
+                          if (v == true) {
+                            sel.add(o);
+                          } else {
+                            sel.remove(o);
+                          }
+                        }),
+                      ),
+                  ]),
+                ),
+                actions: [
+                  TextButton(
+                      onPressed: () => set(() {
+                            if (sel.length == opts.length) {
+                              sel.clear();
+                            } else {
+                              sel.addAll(opts);
+                            }
+                          }),
+                      child: Text(sel.length == opts.length ? 'Hiçbiri' : 'Tümünü seç')),
+                  TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Vazgeç')),
+                  FilledButton(onPressed: () => Navigator.pop(ctx, [for (final o in opts) if (sel.contains(o)) o]), child: const Text('Tamam')),
+                ],
+              )));
 }
 
 Future<String?> pickKey(BuildContext c, String title, List<String> opts, String? cur) {
@@ -1519,8 +1543,8 @@ Future<String?> shareBytes(List<int> bytes, String name) async {
 }
 
 Future<void> exportSheet(BuildContext c, String title, Rep Function(int, String?) build,
-        {List<String> scopes = const [], String? selLabel, List<String> Function()? selOptions, bool musteri = false}) =>
-    showModalBottomSheet(context: c, showDragHandle: true, isScrollControlled: true, builder: (_) => _ExportSheet(title, build, scopes, selLabel, selOptions, musteri));
+        {List<String> scopes = const [], String? selLabel, List<String> Function()? selOptions, bool musteri = false, bool multi = false}) =>
+    showModalBottomSheet(context: c, showDragHandle: true, isScrollControlled: true, builder: (_) => _ExportSheet(title, build, scopes, selLabel, selOptions, musteri, multi));
 
 class _ExportSheet extends StatefulWidget {
   final String title;
@@ -1528,8 +1552,8 @@ class _ExportSheet extends StatefulWidget {
   final List<String> scopes;
   final String? selLabel;
   final List<String> Function()? selOptions;
-  final bool musteri;
-  const _ExportSheet(this.title, this.build, this.scopes, this.selLabel, this.selOptions, this.musteri);
+  final bool musteri, multi;
+  const _ExportSheet(this.title, this.build, this.scopes, this.selLabel, this.selOptions, this.musteri, this.multi);
   @override
   State<_ExportSheet> createState() => _ExportState();
 }
@@ -1594,6 +1618,11 @@ class _ExportState extends State<_ExportSheet> {
                   child: InkWell(
                     borderRadius: BorderRadius.circular(14),
                     onTap: () async {
+                      if (widget.multi) {
+                        final m = await pickMulti(context, widget.selLabel!, widget.selOptions!(), sel == null ? [] : sel!.split('\n'));
+                        if (m != null) setState(() => sel = m.isEmpty ? null : m.join('\n'));
+                        return;
+                      }
                       final v = await pickKey(context, widget.selLabel!, widget.selOptions!(), sel);
                       if (v != null) setState(() => sel = v.isEmpty ? null : v);
                     },
@@ -1602,7 +1631,7 @@ class _ExportState extends State<_ExportSheet> {
                       child: Row(children: [
                         Icon(Icons.filter_alt_outlined, color: sel == null ? grey : inkNavy),
                         const SizedBox(width: 8),
-                        Expanded(child: Text(sel ?? '${widget.selLabel}: Tümü', style: TextStyle(fontWeight: FontWeight.w600, color: sel == null ? grey : inkNavy))),
+                        Expanded(child: Text(sel?.replaceAll('\n', ', ') ?? '${widget.selLabel}: Tümü', style: TextStyle(fontWeight: FontWeight.w600, color: sel == null ? grey : inkNavy))),
                         if (sel != null) InkWell(onTap: () => setState(() => sel = null), child: const Icon(Icons.close, size: 20)) else const Icon(Icons.arrow_drop_down, color: grey),
                       ]),
                     ),
@@ -1701,6 +1730,15 @@ Rep repGider(int m, [String? sel]) {
 }
 
 Rep repMakina(int m, [String? name]) {
+  if (name != null && name.contains('\n')) {
+    // birden fazla makina: her makina ayrı sayfada
+    final reps = [for (final n in name.split('\n')) repMakina(m, n)];
+    final f = reps.first;
+    return Rep(f.title, f.head, f.rows, sub: f.sub, foot: f.foot, money: f.money, photo: f.photo, extra: [
+      ...f.extra,
+      for (final r in reps.skip(1)) ...[r, ...r.extra],
+    ]);
+  }
   if (name != null) {
     final k = norm(name);
     final st = S.makinaStat(m).firstWhere((s) => norm(s.name) == k, orElse: () => MStat(name));
@@ -2339,14 +2377,25 @@ class _MusteriState extends State<MusteriTab> {
             if (realCat)
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
-                child: SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.tonalIcon(
-                    icon: const Icon(Icons.payments),
-                    label: Text('"$cat" adına tahsilat al (en eski işten başlayarak dağıt)'),
-                    onPressed: () => katTahsilat(c, cat!),
+                child: Column(children: [
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.tonalIcon(
+                      icon: const Icon(Icons.payments),
+                      label: Text('"$cat" adına tahsilat al (en eski işten başlayarak dağıt)'),
+                      onPressed: () => katTahsilat(c, cat!),
+                    ),
                   ),
-                ),
+                  const SizedBox(height: 6),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.print_outlined),
+                      label: Text('"$cat" tüm müşteri işlerini tek çıktıda al'),
+                      onPressed: () => exportSheet(c, 'Kategori - $cat', (a, b) => repKategoriDetay(cat!)),
+                    ),
+                  ),
+                ]),
               ),
             const SizedBox(height: 6),
             SizedBox(
@@ -2862,6 +2911,7 @@ class OzetTab extends StatelessWidget {
                 PopupMenuItem(value: 'b', child: Text('Yedeği panoya kopyala')),
                 PopupMenuItem(value: 'r', child: Text('Panodaki yedeği geri yükle')),
                 PopupMenuItem(value: 'f', child: Text('Yedeği dosya olarak paylaş')),
+                PopupMenuItem(value: 'x', child: Text('Excel olarak yedekle (tablo düzeni)')),
                 PopupMenuItem(value: 'd', child: Text('Dosyadan yükle (yedek veya Excel)')),
                 PopupMenuItem(value: 'e', child: Text('Tüm verileri sil (boş başla)')),
               ],
@@ -2947,7 +2997,7 @@ class OzetTab extends StatelessWidget {
                           } else if (e[1] == 'g') {
                             exportSheet(c, 'Gider raporu (${aylar[m]})', (sc, sel) => repGider(m, sel), selLabel: 'Kalem / kategori seç', selOptions: giderSelOpts);
                           } else if (e[1] == 'k') {
-                            exportSheet(c, 'Makina raporu (${aylar[m]})', (sc, sel) => repMakina(m, sel), selLabel: 'Makina seç', selOptions: () => [...S.makinalar]);
+                            exportSheet(c, 'Makina raporu (${aylar[m]})', (sc, sel) => repMakina(m, sel), selLabel: 'Makina seç (birden fazla seçilebilir)', selOptions: () => [...S.makinalar], multi: true);
                           } else {
                             exportSheet(c, 'Aylık yönetim özeti (${aylar[m]})', (sc, sel) => repAylik(m));
                           }
@@ -3038,6 +3088,8 @@ class OzetTab extends StatelessWidget {
   Future<void> _menu(BuildContext c, String v) async {
     if (v == 'a') {
       push(c, const AyarPage());
+    } else if (v == 'x') {
+      await yedekXlsxAl(c);
     } else if (v == 'f') {
       try {
         await yedekAl(c);
@@ -3715,7 +3767,40 @@ List<String> giderSelOpts() => [
       ...({...S.giderler.map((e) => (e['kalem'] ?? '').trim())}.where((e) => e.isNotEmpty).toList()..sort((a, b) => norm(a).compareTo(norm(b)))),
     ];
 
-Rep repMusteriSel(int sc, String? sel) => sel == null ? repMusteri(sc) : (sel.startsWith('Kategori: ') ? repMusteri(sc, sel.substring(10)) : repEkstre(sel));
+// Kategorideki tüm müşterilerin iş ve tahsilat kayıtları tek çıktıda (müşteri müşteri, ara toplamlı)
+Rep repKategoriDetay(String cat, [int sc = 0]) {
+  final key = cat == 'Kategorisiz' ? '' : cat;
+  final names = S.cust.values.where((s) => S.mCat(s.name) == key).map((s) => s.name).toList()..sort((a, b) => norm(a).compareTo(norm(b)));
+  final rows = <List<Object>>[];
+  var tN = 0.0, tK = 0.0, tB = 0.0, tA = 0.0, kisi = 0;
+  for (final n in names) {
+    final k = norm(n);
+    final jobs = S.isler.where((r) => norm(r['musteri'] ?? '') == k).toList()..sort(cmpDate);
+    if (jobs.isEmpty) continue;
+    kisi++;
+    var net = 0.0, kdv = 0.0, b = 0.0, a = 0.0;
+    for (final r in jobs) {
+      final rn = borcNet(r), rk = kdvTutar(r), rb = borc(r), ra = toD(r['alinan']);
+      net += rn;
+      kdv += rk;
+      b += rb;
+      a += ra;
+      rows.add([n, dshow(r['tarih']), r['makina'] ?? '', r['miktar'] ?? '', toD(r['ucret']), rn, rk, rb, ra]);
+    }
+    rows.add(['$n TOPLAM', '', '', '', '', net, kdv, b, a]);
+    tN += net;
+    tK += kdv;
+    tB += b;
+    tA += a;
+  }
+  return Rep('Kategori - $cat', ['Müşteri', 'Tarih', 'Makina', 'Miktar', 'Birim ücret', 'Toplam ücret', 'KDV', 'Borç', 'Alınan'], rows,
+      sub: '$kisi müşteri · tüm iş ve tahsilat kayıtları · Kalan: ${tl(tB - tA, 'TL')}',
+      foot: ['GENEL TOPLAM', '', '', '', '', tN, tK, tB, tA],
+      money: {4, 5, 6, 7, 8},
+      extra: [repMusteri(sc, cat)]);
+}
+
+Rep repMusteriSel(int sc, String? sel) => sel == null ? repMusteri(sc) : (sel.startsWith('Kategori: ') ? repKategoriDetay(sel.substring(10), sc) : repEkstre(sel));
 
 // Logo: kırpılır; PDF başlığı için orijinal, arka plan için saydam/silik (filigran) sürüm üretilir
 class LogoPack {
@@ -5240,8 +5325,8 @@ String _xSaat(double v) {
 ExcelVeri excelOku(Uint8List bytes) {
   final z = _xUnzip(bytes);
   String xml(String n) => z[n] == null ? '' : utf8.decode(z[n]!);
-  // ilk (gizli olmayan) sayfayı bul
-  var sheetPath = '';
+  // gizli olmayan tüm sayfaları bul (her yıl ayrı sayfa olabilir)
+  final paths = <String>[];
   final wb = xml('xl/workbook.xml'), rels = xml('xl/_rels/workbook.xml.rels');
   for (final m in RegExp(r'<sheet\b([^>]*)>').allMatches(wb)) {
     if ((_xAttr(m.group(1)!, 'state') ?? '') == 'hidden') continue;
@@ -5249,19 +5334,23 @@ ExcelVeri excelOku(Uint8List bytes) {
     for (final r in RegExp(r'<Relationship\b([^>]*)>').allMatches(rels)) {
       if (_xAttr(r.group(1)!, 'Id') == rid) {
         final t = _xAttr(r.group(1)!, 'Target') ?? '';
-        sheetPath = t.startsWith('/') ? t.substring(1) : 'xl/$t';
+        final p = t.startsWith('/') ? t.substring(1) : 'xl/$t';
+        if (z[p] != null && !paths.contains(p)) paths.add(p);
       }
     }
-    if (sheetPath.isNotEmpty) break;
   }
-  if (sheetPath.isEmpty || z[sheetPath] == null) {
-    final ks = z.keys.where((k) => k.startsWith('xl/worksheets/sheet')).toList()..sort();
-    if (ks.isEmpty) throw const FormatException('Excelde sayfa bulunamadı');
-    sheetPath = ks.first;
+  if (paths.isEmpty) {
+    paths.addAll(z.keys.where((k) => k.startsWith('xl/worksheets/sheet')).toList()..sort());
   }
+  if (paths.isEmpty) throw const FormatException('Excelde sayfa bulunamadı');
   final shared = _xShared(xml('xl/sharedStrings.xml'));
   final timeSt = _xTimeStyles(xml('xl/styles.xml'));
 
+  final d = ExcelVeri();
+  var baseId = DateTime.now().microsecondsSinceEpoch;
+  String nid() => 'x${baseId++}';
+  var duzeltilen = 0;
+  for (final sheetPath in paths) {
   // hücreleri oku
   final rows = <int, Map<int, _XCell>>{};
   final sheet = xml(sheetPath);
@@ -5323,9 +5412,6 @@ ExcelVeri excelOku(Uint8List bytes) {
     return null;
   }
 
-  final d = ExcelVeri();
-  var baseId = DateTime.now().microsecondsSinceEpoch;
-  String nid() => 'x${baseId++}';
   final rn = rows.keys.toList()..sort();
 
   // başlık satırı: "SAAT-SEFER" ve "TUTAR" sütunlarını bul
@@ -5340,10 +5426,9 @@ ExcelVeri excelOku(Uint8List bytes) {
     }
     if (cE >= 0) break;
   }
-  if (cE < 0) return d;
+  if (cE < 0) continue;
   if (cG < 0) cG = cE + 10; // bu düzende TUTAR, SAAT-SEFER'in 10 sütun sağında
 
-  var duzeltilen = 0;
   for (final r in rn) {
     // ---- İŞ ----
     final dt = dateAt(r, cE - 3), ad = txt(r, cE - 2);
@@ -5386,6 +5471,16 @@ ExcelVeri excelOku(Uint8List bytes) {
         'alinan': alinan == 0 ? '' : f2(alinan),
         'aciklama': acik,
       };
+      final ko = numAt(r, cE + 6); // K sütunu: KDV %
+      if (ko != null && ko > 0) {
+        rec['kdv'] = '1';
+        rec['kdv_oran'] = f2(ko);
+      }
+      rec['operator'] = txt(r, cE + 39); // AR..AU: ek alanlar
+      rec['santiye'] = txt(r, cE + 40);
+      rec['malzeme'] = txt(r, cE + 41);
+      final m3 = numAt(r, cE + 42);
+      if (m3 != null && m3 > 0) rec['m3'] = f2(m3);
       rec.removeWhere((k, v) => v.isEmpty && k != 'id');
       d.isler.add(rec);
     }
@@ -5393,6 +5488,7 @@ ExcelVeri excelOku(Uint8List bytes) {
     final gd = dateAt(r, cG - 2), gk = txt(r, cG - 1), gt = numAt(r, cG);
     if (gd != null && gk.isNotEmpty && gt != null && gt > 0) {
       final rec = <String, String>{'id': nid(), 'kalem': gk, 'tarih': gd, 'tutar': f2(gt), 'mz': '0', 'aciklama': txt(r, cG + 1)};
+      if (txt(r, cG + 2) == '1') rec['mz'] = '1'; // Q sütunu: mazot ödemesi işareti
       rec.removeWhere((k, v) => v.isEmpty && k != 'id');
       d.giderler.add(rec);
     }
@@ -5419,7 +5515,12 @@ ExcelVeri excelOku(Uint8List bytes) {
       if (dt == null) continue;
       if (e.value == 'giren') {
         final l = numAt(r, c + 1);
-        if (l != null && l > 0) d.mazot.add({'id': nid(), 'tur': 'giren', 'tarih': dt, 'litre': f2(l)});
+        if (l != null && l > 0) {
+          final rec = <String, String>{'id': nid(), 'tur': 'giren', 'tarih': dt, 'litre': f2(l)};
+          final t = numAt(r, c + 3); // AM sütunu: depoya girişin toplam tutarı (varsa)
+          if (t != null && t > 0) rec['tutar'] = f2(t);
+          d.mazot.add(rec);
+        }
       } else {
         final l = numAt(r, c + 2);
         final mk = txt(r, c + 1);
@@ -5434,8 +5535,247 @@ ExcelVeri excelOku(Uint8List bytes) {
       }
     }
   }
+  } // sayfa döngüsü sonu
   if (duzeltilen > 0) d.notlar.add('$duzeltilen işte Excel\'deki borç tutarı elle girilmişti; borç aynı kalsın diye birim ücret ona göre ayarlandı (açıklamaya yazıldı).');
   return d;
+}
+
+// ============================ EXCEL YEDEĞİ (aynı tablo düzeninde) ============================
+// Yıl başına bir sayfa; aylar alt alta; soldan sağa: işler | giderler | mazot. Programa geri yüklenebilir.
+class _WC {
+  final Object v;
+  final int s;
+  final String? f;
+  _WC(this.v, this.s, [this.f]);
+}
+
+const _yedekStyles = '$_xh<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+    '<numFmts count="1"><numFmt numFmtId="165" formatCode="dd\\.mm\\.yyyy"/></numFmts>'
+    '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
+    '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFD9E1F2"/><bgColor indexed="64"/></patternFill></fill></fills>'
+    '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+    '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+    '<cellXfs count="7">'
+    '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+    '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>'
+    '<xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+    '<xf numFmtId="20" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+    '<xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+    '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
+    '<xf numFmtId="4" fontId="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/>'
+    '</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+
+int _xSerial(String? iso) {
+  final d = DateTime.tryParse(iso ?? '');
+  return d == null ? 0 : DateTime.utc(d.year, d.month, d.day).difference(DateTime.utc(1899, 12, 30)).inDays;
+}
+
+String _yedekSheet(int y) {
+  final cells = <int, Map<int, _WC>>{};
+  void put(int r, int c, Object v, [int s = 0, String? f]) => (cells[r] ??= {})[c] = _WC(v, s, f);
+  bool inY(R r) => yr(r) == y;
+  final isl = S.isler.where(inY).toList()..sort(cmpDate);
+  final gid = S.giderler.where(inY).toList()..sort(cmpDate);
+  final maz = S.mazot.where(inY).toList()..sort(cmpDate);
+  double yB = 0, yA = 0, yG = 0;
+  var r0 = 8;
+  for (var m = 1; m <= 12; m++) {
+    final j = isl.where((r) => mon(r) == m).toList();
+    final g = gid.where((r) => mon(r) == m).toList();
+    final ck = maz.where((r) => mon(r) == m && r['tur'] == 'cikan').toList();
+    final al = maz.where((r) => mon(r) == m && r['tur'] == 'alim').toList();
+    final gr = maz.where((r) => mon(r) == m && r['tur'] == 'giren').toList();
+    if (j.isEmpty && g.isEmpty && ck.isEmpty && al.isEmpty && gr.isEmpty) continue;
+    put(r0, 1, '${aylar[m]} $y', 5);
+    put(r0, 32, 'DEPODAN ALINAN MAZOT', 5);
+    put(r0, 36, 'DEPOYA GİREN MAZOT', 5);
+    final h = r0 + 1;
+    const hj = ['SIRA', 'TARİH', 'ADI SOYADI', 'MAKİNA', 'SAAT-SEFER', 'SAAT ÜCRETİ', 'BORÇ', 'ALINAN', 'KALAN', 'AÇIKLAMA', 'KDV %'];
+    for (var i = 0; i < hj.length; i++) {
+      put(h, i + 1, hj[i], 1);
+    }
+    const hg = ['SIRA', 'TARİH', 'ADI SOYADI', 'TUTAR', 'AÇIKLAMA', 'MAZOT ÖDEMESİ (1)'];
+    for (var i = 0; i < hg.length; i++) {
+      put(h, 12 + i, hg[i], 1);
+    }
+    const hm = ['TARİH', 'MAKİNA', 'LİTRE'];
+    for (var i = 0; i < hm.length; i++) {
+      put(h, 32 + i, hm[i], 1);
+    }
+    put(h, 36, 'TARİH', 1);
+    put(h, 37, 'LİTRE', 1);
+    put(h, 39, 'TOPLAM TUTAR ₺', 1);
+    const hx = ['OPERATÖR', 'ŞANTİYE / ADRES', 'MALZEME', 'M3'];
+    for (var i = 0; i < hx.length; i++) {
+      put(h, 44 + i, hx[i], 1);
+    }
+    final ds = h + 1;
+    // işler
+    var sb = 0.0, sa = 0.0;
+    for (var i = 0; i < j.length; i++) {
+      final r = j[i], row = ds + i;
+      final net = borcNet(r), alv = toD(r['alinan']);
+      put(row, 1, i + 1);
+      put(row, 2, _xSerial(r['tarih']), 2);
+      put(row, 3, r['musteri'] ?? '');
+      put(row, 4, r['makina'] ?? '');
+      final mq = r['miktar'] ?? '';
+      final zaman = mq.contains(':');
+      if (mq.isNotEmpty) {
+        if (zaman) {
+          put(row, 5, qty(mq) / 24, 3);
+        } else {
+          put(row, 5, toD(mq));
+        }
+      }
+      if (toD(r['ucret']) != 0) put(row, 6, toD(r['ucret']), 4);
+      put(row, 7, net, 4, zaman ? 'E$row*24*F$row' : 'E$row*F$row');
+      if (alv != 0) put(row, 8, alv, 4);
+      put(row, 9, net - alv, 4, 'G$row-H$row');
+      if ((r['aciklama'] ?? '').isNotEmpty) put(row, 10, r['aciklama']!);
+      if (r['kdv'] == '1' && toD(r['kdv_oran']) > 0) put(row, 11, toD(r['kdv_oran']));
+      if ((r['operator'] ?? '').isNotEmpty) put(row, 44, r['operator']!);
+      if ((r['santiye'] ?? '').isNotEmpty) put(row, 45, r['santiye']!);
+      if ((r['malzeme'] ?? '').isNotEmpty) put(row, 46, r['malzeme']!);
+      if (toD(r['m3']) != 0) put(row, 47, toD(r['m3']));
+      sb += net;
+      sa += alv;
+    }
+    // giderler
+    var sg = 0.0;
+    for (var i = 0; i < g.length; i++) {
+      final r = g[i], row = ds + i;
+      put(row, 12, i + 1);
+      put(row, 13, _xSerial(r['tarih']), 2);
+      put(row, 14, r['kalem'] ?? '');
+      put(row, 15, toD(r['tutar']), 4);
+      if ((r['aciklama'] ?? '').isNotEmpty) put(row, 16, r['aciklama']!);
+      if (r['mz'] == '1') put(row, 17, '1');
+      sg += toD(r['tutar']);
+    }
+    // mazot: depodan çıkış, altında petrolden (dışarıdan) alım; sağda depoya giren
+    var sl = 0.0;
+    for (var i = 0; i < ck.length; i++) {
+      final r = ck[i], row = ds + i;
+      put(row, 32, _xSerial(r['tarih']), 2);
+      put(row, 33, r['makina'] ?? '');
+      put(row, 34, toD(r['litre']));
+      sl += toD(r['litre']);
+    }
+    var altSon = ds + ck.length - 1;
+    if (al.isNotEmpty) {
+      final tr = ds + ck.length + 1;
+      put(tr, 32, 'PETROLDEN ALINAN MAZOT', 5);
+      const ha = ['TARİH', 'MAKİNA', 'LİTRE', 'FİYAT'];
+      for (var i = 0; i < ha.length; i++) {
+        put(tr + 1, 32 + i, ha[i], 1);
+      }
+      for (var i = 0; i < al.length; i++) {
+        final r = al[i], row = tr + 2 + i;
+        put(row, 32, _xSerial(r['tarih']), 2);
+        put(row, 33, r['makina'] ?? '');
+        put(row, 34, toD(r['litre']));
+        if (toD(r['tutar']) != 0) put(row, 35, toD(r['tutar']), 4);
+      }
+      altSon = tr + 1 + al.length;
+    }
+    var sgl = 0.0;
+    for (var i = 0; i < gr.length; i++) {
+      final r = gr[i], row = ds + i;
+      put(row, 36, _xSerial(r['tarih']), 2);
+      put(row, 37, toD(r['litre']));
+      if (toD(r['tutar']) != 0) put(row, 39, toD(r['tutar']), 4);
+      sgl += toD(r['litre']);
+    }
+    final son = [ds + j.length - 1, ds + g.length - 1, altSon, ds + gr.length - 1].reduce((a, b) => a > b ? a : b);
+    final tr = son + 1;
+    put(tr, 1, '${aylar[m]} TOPLAM', 5);
+    if (j.isNotEmpty) {
+      put(tr, 7, sb, 6, 'SUM(G$ds:G${ds + j.length - 1})');
+      put(tr, 8, sa, 6, 'SUM(H$ds:H${ds + j.length - 1})');
+      put(tr, 9, sb - sa, 6, 'SUM(I$ds:I${ds + j.length - 1})');
+    }
+    if (g.isNotEmpty) {
+      put(tr, 14, '${aylar[m]} TOPLAM', 5);
+      put(tr, 15, sg, 6, 'SUM(O$ds:O${ds + g.length - 1})');
+    }
+    if (ck.isNotEmpty) {
+      put(tr, 32, '${aylar[m]} TOPLAM', 5);
+      put(tr, 34, sl, 6, 'SUM(AH$ds:AH${ds + ck.length - 1})');
+    }
+    if (gr.isNotEmpty) {
+      put(tr, 36, '${aylar[m]} TOPLAM', 5);
+      put(tr, 37, sgl, 6, 'SUM(AK$ds:AK${ds + gr.length - 1})');
+    }
+    yB += sb;
+    yA += sa;
+    yG += sg;
+    r0 = tr + 3;
+  }
+  put(1, 1, 'İŞ TAKİP YEDEĞİ - $y', 5);
+  put(2, 1, 'Bu dosya programdan alınan yedektir. Programa "Dosyadan yükle" ile geri yüklenebilir. Başlık satırlarını ve sütun sırasını değiştirmeyin.');
+  put(5, 1, '$y TOPLAM', 5);
+  put(5, 7, yB, 6);
+  put(5, 8, yA, 6);
+  put(5, 9, yB - yA, 6);
+  put(5, 14, 'GİDER', 5);
+  put(5, 15, yG, 6);
+  const gen = {1: 6, 2: 12, 3: 28, 4: 16, 5: 11, 6: 12, 7: 14, 8: 14, 9: 14, 10: 30, 11: 8, 12: 6, 13: 12, 14: 26, 15: 14, 16: 28, 17: 10, 32: 12, 33: 14, 34: 10, 35: 12, 36: 12, 37: 10, 39: 16, 44: 16, 45: 22, 46: 12, 47: 8};
+  final b = StringBuffer('$_xh<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols>');
+  for (final e in gen.entries) {
+    b.write('<col min="${e.key}" max="${e.key}" width="${e.value}" customWidth="1"/>');
+  }
+  b.write('</cols><sheetData>');
+  final rs = cells.keys.toList()..sort();
+  for (final r in rs) {
+    b.write('<row r="$r">');
+    final cs = cells[r]!.keys.toList()..sort();
+    for (final c in cs) {
+      final w = cells[r]![c]!, ref = '${_col(c - 1)}$r';
+      if (w.v is num) {
+        b.write('<c r="$ref" s="${w.s}">${w.f == null ? '' : '<f>${_esc(w.f!)}</f>'}<v>${w.v}</v></c>');
+      } else {
+        b.write('<c r="$ref" s="${w.s}" t="inlineStr"><is><t xml:space="preserve">${_esc(w.v.toString())}</t></is></c>');
+      }
+    }
+    b.write('</row>');
+  }
+  b.write('</sheetData></worksheet>');
+  return b.toString();
+}
+
+List<int> yedekXlsx() {
+  final yil = <int>{};
+  for (final l in [S.isler, S.giderler, S.mazot]) {
+    for (final r in l) {
+      final y = yr(r);
+      if (y > 2000) yil.add(y);
+    }
+  }
+  if (yil.isEmpty) yil.add(DateTime.now().year);
+  final ys = yil.toList()..sort();
+  final ct = StringBuffer('$_xh<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>');
+  final wb = StringBuffer('$_xh<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>');
+  final rel = StringBuffer('$_xh<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">');
+  final files = <String, List<int>>{};
+  for (var i = 0; i < ys.length; i++) {
+    final n = i + 1;
+    ct.write('<Override PartName="/xl/worksheets/sheet$n.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>');
+    wb.write('<sheet name="${ys[i]}" sheetId="$n" r:id="rId$n"/>');
+    rel.write('<Relationship Id="rId$n" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet$n.xml"/>');
+    files['xl/worksheets/sheet$n.xml'] = utf8.encode(_yedekSheet(ys[i]));
+  }
+  rel.write('<Relationship Id="rId${ys.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>');
+  ct.write('</Types>');
+  wb.write('</sheets><calcPr fullCalcOnLoad="1"/></workbook>');
+  return _zip({
+    '[Content_Types].xml': utf8.encode(ct.toString()),
+    '_rels/.rels': utf8.encode('$_xh<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'),
+    'xl/workbook.xml': utf8.encode(wb.toString()),
+    'xl/_rels/workbook.xml.rels': utf8.encode(rel.toString()),
+    'xl/styles.xml': utf8.encode(_yedekStyles),
+    ...files,
+  });
 }
 
 // Seçilen Excel'i okuyup mevcut verilere ekler ya da yerine koyar
@@ -5497,6 +5837,15 @@ Future<void> excelYukle(BuildContext c, String b64) async {
 }
 
 // ---------------- Yedek hatırlatma ----------------
+Future<void> yedekXlsxAl(BuildContext c) async {
+  try {
+    final p = await shareBytes(yedekXlsx(), 'is_takip_excel_yedek_${todayIso()}.xlsx');
+    if (p != null && c.mounted) msg(c, 'Excel yedeği kaydedildi: $p');
+  } catch (e) {
+    if (c.mounted) msg(c, 'Hata: $e');
+  }
+}
+
 Future<void> yedekAl(BuildContext c) async {
   try {
     final p = await shareBytes(utf8.encode(S.export()), 'is_takip_yedek_${todayIso()}.json');
